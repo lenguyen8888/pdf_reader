@@ -14,28 +14,48 @@ except ImportError:
     sys.exit(1)
 
 
-def extract_text_from_pdf(pdf_path):
+def extract_text_from_pdf(pdf_path, output_file, buffer_size=1024*1024):
     """
-    Extract all text content from a PDF file.
+    Extract text content from a PDF file and write it in chunks.
     
     Args:
         pdf_path: Path to the PDF file
+        output_file: Open file handle to write to
+        buffer_size: Size of buffer in bytes before flushing (default: 1 MB)
         
     Returns:
-        Extracted text as a string
+        Number of pages processed
     """
     try:
         reader = PdfReader(pdf_path)
-        text_content = []
+        buffer = []
+        buffer_bytes = 0
+        pages_processed = 0
         
         for page_num, page in enumerate(reader.pages, 1):
             text = page.extract_text()
             if text.strip():
-                text_content.append(text)
+                buffer.append(text)
+                buffer_bytes += len(text.encode('utf-8'))
+                pages_processed += 1
+                
+                # Flush buffer when it reaches the size limit
+                if buffer_bytes >= buffer_size:
+                    output_file.write('\n'.join(buffer) + '\n')
+                    output_file.flush()
+                    print(f"  Processed {pages_processed} pages...", end='\r')
+                    buffer = []
+                    buffer_bytes = 0
         
-        return '\n'.join(text_content)
+        # Write remaining buffer
+        if buffer:
+            output_file.write('\n'.join(buffer) + '\n')
+            output_file.flush()
+        
+        return pages_processed
     except Exception as e:
-        return f"Error reading PDF: {str(e)}"
+        output_file.write(f"Error reading PDF: {str(e)}\n")
+        return 0
 
 
 def find_pdf_files(path, name_filter=None):
@@ -110,30 +130,32 @@ def main():
     
     print(f"Found {len(pdf_files)} PDF file(s)")
     
-    # Process each PDF and collect output
-    output_content = []
-    
-    for pdf_file in pdf_files:
-        print(f"Processing: {pdf_file.name}")
-        
-        # Add file header
-        output_content.append(f"// From file {pdf_file.name}")
-        output_content.append("")
-        
-        # Extract and add text content
-        text = extract_text_from_pdf(pdf_file)
-        output_content.append(text)
-        output_content.append("")
-        output_content.append("-" * 80)
-        output_content.append("")
-    
-    # Write to output file
+    # Open output file and process PDFs with streaming writes
     output_path = Path(args.output)
     try:
         with open(output_path, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(output_content))
-        print(f"\nSuccessfully wrote output to: {output_path}")
-        print(f"Total files processed: {len(pdf_files)}")
+            total_pages = 0
+            
+            for idx, pdf_file in enumerate(pdf_files, 1):
+                print(f"Processing [{idx}/{len(pdf_files)}]: {pdf_file.name}")
+                
+                # Write file header
+                f.write(f"// From file {pdf_file.name}\n\n")
+                f.flush()
+                
+                # Extract and write text content in chunks
+                pages = extract_text_from_pdf(pdf_file, f)
+                total_pages += pages
+                
+                # Write separator
+                f.write(f"\n{'-' * 80}\n\n")
+                f.flush()
+                
+                print(f"  Completed {pdf_file.name} ({pages} pages)")
+        
+        print(f"\n✓ Successfully wrote output to: {output_path}")
+        print(f"✓ Total files processed: {len(pdf_files)}")
+        print(f"✓ Total pages extracted: {total_pages}")
     except Exception as e:
         print(f"Error writing output file: {str(e)}")
         sys.exit(1)
